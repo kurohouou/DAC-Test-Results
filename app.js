@@ -1523,21 +1523,57 @@
 
   // --- Bootstrap ---
 
+  async function resolveCsvFetcher() {
+    const fallbackFetch = (relPath) =>
+      fetch(`${relPath}?t=${Date.now()}`, { cache: 'no-store' });
+
+    if (window.location.hostname.endsWith('.github.io')) {
+      const owner = window.location.hostname.replace(/\.github\.io$/i, '');
+      const repo = window.location.pathname.split('/').filter(Boolean)[0];
+      if (owner && repo) {
+        try {
+          const refRes = await fetch(
+            `https://api.github.com/repos/${owner}/${repo}/git/refs/heads/main?_=${Date.now()}`,
+            { cache: 'no-store' }
+          );
+          if (refRes.ok) {
+            const refJson = await refRes.json();
+            const sha = refJson?.object?.sha;
+            if (typeof sha === 'string' && /^[0-9a-f]{40}$/i.test(sha)) {
+              return async (relPath) => {
+                const clean = relPath.replace(/^\.\//, '');
+                try {
+                  const rawRes = await fetch(
+                    `https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${clean}`
+                  );
+                  if (rawRes.ok) return rawRes;
+                } catch {}
+                return fallbackFetch(relPath);
+              };
+            }
+          }
+        } catch {}
+      }
+    }
+
+    return fallbackFetch;
+  }
+
   async function init() {
     bindEvents();
     initCsvBuilderModal();
 
     try {
-      const cb = `?t=${Date.now()}`;
+      const fetchCsv = await resolveCsvFetcher();
       const [rgbTxt, compTxt, svidTxt, cvbsTxt, snesTxt] = await Promise.all([
-        fetch(`${SIGNAL_CONFIG.rgb.csvPath}${cb}`, { cache: 'no-store' }).then((r) => {
+        fetchCsv(SIGNAL_CONFIG.rgb.csvPath).then((r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status} loading ${SIGNAL_CONFIG.rgb.csvPath}`);
           return r.text();
         }),
-        fetch(`${SIGNAL_CONFIG.component.csvPath}${cb}`, { cache: 'no-store' }).then((r) => r.text()),
-        fetch(`${SIGNAL_CONFIG.svideo.csvPath}${cb}`, { cache: 'no-store' }).then((r) => r.text()),
-        fetch(`${SIGNAL_CONFIG.composite.csvPath}${cb}`, { cache: 'no-store' }).then((r) => r.text()),
-        fetch(`./data/snes-s-curve.csv${cb}`, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')),
+        fetchCsv(SIGNAL_CONFIG.component.csvPath).then((r) => r.text()),
+        fetchCsv(SIGNAL_CONFIG.svideo.csvPath).then((r) => r.text()),
+        fetchCsv(SIGNAL_CONFIG.composite.csvPath).then((r) => r.text()),
+        fetchCsv('./data/snes-s-curve.csv').then((r) => (r.ok ? r.text() : '')),
       ]);
 
       state.datasets.rgb = buildDataset('rgb', rgbTxt);
